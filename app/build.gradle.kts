@@ -1,4 +1,4 @@
-val WYRD_VERSION = "1.0.1"
+val WYRD_VERSION = "1.0.4"
 
 fun versionCodeOf(name: String): Int {
     val parts = name.split(".").map {

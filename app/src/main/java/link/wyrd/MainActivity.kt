@@ -330,7 +330,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyState() {
         binding.wyrdWeb.linkState = linkState
-        binding.wyrdWeb.progress = linkProgress
+        binding.wyrdWeb.online = linkState == WyrdWebView.State.LINKED && SocketService.connected
 
         when (linkState) {
             WyrdWebView.State.READY -> {

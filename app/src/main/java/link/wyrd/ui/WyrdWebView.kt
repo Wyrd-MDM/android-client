@@ -3,19 +3,14 @@ package link.wyrd.ui
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
-import android.os.SystemClock
 import android.util.AttributeSet
-import android.view.Choreographer
 import android.view.View
 import androidx.core.content.ContextCompat
 import link.wyrd.R
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.sin
 
 class WyrdWebView @JvmOverloads constructor(
@@ -35,63 +30,46 @@ class WyrdWebView @JvmOverloads constructor(
             }
         }
 
-    var progress: Float = 0f
+    var online: Boolean = false
         set(value) {
-            val coerced = value.coerceIn(0f, 1f)
-            if (field != coerced) {
-                field = coerced
+            if (field != value) {
+                field = value
                 invalidate()
             }
         }
 
-    private val colMarkWeb = ContextCompat.getColor(context, R.color.wyrd_mark_web)
-    private val colMarkDim = ContextCompat.getColor(context, R.color.wyrd_blue_dk)
-    private val colGreen = ContextCompat.getColor(context, R.color.wyrd_green)
-    private val colSteel = ContextCompat.getColor(context, R.color.wyrd_steel)
-    private val colVoid = ContextCompat.getColor(context, R.color.wyrd_void)
+    private val colMark = ContextCompat.getColor(context, R.color.wyrd_mark)
+    private val colOffline = ContextCompat.getColor(context, R.color.wyrd_steel)
 
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-    private var spinStartUptimeMs: Long = 0L
-    private val spinTick = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (!isAttachedToWindow) return
-            invalidate()
-            Choreographer.getInstance().postFrameCallbackDelayed(this, SPIN_TICK_MS)
-        }
-    }
     private val pulseAnim = ValueAnimator.ofFloat(0.5f, 1f).apply {
         duration = 1_200L
         repeatCount = ValueAnimator.INFINITE
         repeatMode = ValueAnimator.REVERSE
         addUpdateListener { invalidate() }
     }
-    private val webPath = Path()
-    private val ringPath = Path()
-    private val nodeRects = Array(6) { RectF() }
-    private val spokeEnds = FloatArray(12)
+    private val markPath = Path()
+    private val nodeX = FloatArray(NODES)
+    private val nodeY = FloatArray(NODES)
 
     private var cx = 0f
     private var cy = 0f
-    private var rOuter = 0f
-    private var rNode = 0f
+    private var nodeR = 0f
     private var coreR = 0f
-    private var nodeHalf = 0f
-    private var strokeBase = 0f
     private var ready = false
-
-    private var dashEffect: DashPathEffect? = null
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        spinStartUptimeMs = SystemClock.uptimeMillis()
-        Choreographer.getInstance().postFrameCallback(spinTick)
         syncStateAnimators()
     }
 
     override fun onDetachedFromWindow() {
-        Choreographer.getInstance().removeFrameCallback(spinTick)
         pulseAnim.cancel()
         super.onDetachedFromWindow()
     }
@@ -106,91 +84,52 @@ class WyrdWebView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) { ready = false; return }
-        val size = minOf(w, h).toFloat()
         cx = w / 2f
         cy = h / 2f
-        rOuter = size * 0.46f
-        rNode = size * 0.30f
-        coreR = size * 0.045f
-        nodeHalf = size * 0.040f
-        strokeBase = size * 0.01f
+        val unit = minOf(w, h) / 2f / (HEX_R + NODE_R)
+        val hexR = HEX_R * unit
+        nodeR = NODE_R * unit
+        coreR = CORE_R * unit
+        strokePaint.strokeWidth = STROKE * unit
 
-        webPath.reset()
-        for (i in 0..5) {
-            val a = (PI / 3.0 * i - PI / 2.0).toFloat()
-            val nx = cx + cos(a) * rNode
-            val ny = cy + sin(a) * rNode
-            nodeRects[i].set(nx - nodeHalf, ny - nodeHalf, nx + nodeHalf, ny + nodeHalf)
-            spokeEnds[i * 2] = cx + cos(a) * rOuter
-            spokeEnds[i * 2 + 1] = cy + sin(a) * rOuter
-            if (i == 0) webPath.moveTo(nx, ny) else webPath.lineTo(nx, ny)
+        markPath.reset()
+        for (i in 0 until NODES) {
+            val a = (2.0 * PI / NODES * i - PI / 2.0).toFloat()
+            nodeX[i] = cx + cos(a) * hexR
+            nodeY[i] = cy + sin(a) * hexR
+            if (i == 0) markPath.moveTo(nodeX[i], nodeY[i]) else markPath.lineTo(nodeX[i], nodeY[i])
         }
-        webPath.close()
-
-        ringPath.reset()
-        ringPath.addCircle(cx, cy, rOuter * 1.06f, Path.Direction.CW)
-
-        dashEffect = DashPathEffect(floatArrayOf(size * 0.012f, size * 0.03f), 0f)
+        markPath.close()
+        for (i in 0 until NODES) {
+            markPath.moveTo(cx, cy)
+            markPath.lineTo(nodeX[i], nodeY[i])
+        }
         ready = true
     }
 
     override fun onDraw(canvas: Canvas) {
         if (!ready) return
-        val linked = linkState == State.LINKED
+        val colour = if (online) colMark else colOffline
+        strokePaint.color = colour
+        canvas.drawPath(markPath, strokePaint)
 
-        val elapsed = SystemClock.uptimeMillis() - spinStartUptimeMs
-        val ringAngle = (elapsed % RING_PERIOD_MS) / RING_PERIOD_MS.toFloat() * 360f
-        canvas.save()
-        canvas.rotate(ringAngle, cx, cy)
-        strokePaint.pathEffect = dashEffect
-        strokePaint.color = colMarkDim
-        strokePaint.alpha = 90
-        strokePaint.strokeWidth = strokeBase * 0.6f
-        canvas.drawPath(ringPath, strokePaint)
-        canvas.restore()
-        strokePaint.pathEffect = null
-
-        strokePaint.color = colMarkWeb
-        strokePaint.alpha = if (linked) 255 else 165
-        strokePaint.strokeWidth = strokeBase
-        canvas.drawCircle(cx, cy, rOuter, strokePaint)
-        strokePaint.strokeWidth = strokeBase * 0.7f
-        for (i in 0..5) {
-            canvas.drawLine(cx, cy, spokeEnds[i * 2], spokeEnds[i * 2 + 1], strokePaint)
-        }
-        strokePaint.strokeWidth = strokeBase * 0.8f
-        canvas.drawPath(webPath, strokePaint)
-
-        val litNodes = when (linkState) {
-            State.LINKED -> 6
-            State.LINKING -> floor(progress * 6f).toInt().coerceIn(0, 6)
-            else -> 0
-        }
-        val rad = nodeHalf * 0.35f
-        for (i in 0..5) {
-            val r = nodeRects[i]
-            if (i < litNodes) {
-                fillPaint.color = colGreen
-                canvas.drawRoundRect(r, rad, rad, fillPaint)
-            } else {
-                fillPaint.color = colVoid
-                canvas.drawRoundRect(r, rad, rad, fillPaint)
-                strokePaint.color = colSteel
-                strokePaint.alpha = 255
-                strokePaint.strokeWidth = strokeBase * 0.5f
-                canvas.drawRoundRect(r, rad, rad, strokePaint)
-            }
+        fillPaint.color = colour
+        for (i in 0 until NODES) {
+            canvas.drawCircle(nodeX[i], nodeY[i], nodeR, fillPaint)
         }
 
         val corePulse = if (linkState == State.LINKING) pulseAnim.animatedValue as Float else 1f
-        fillPaint.color = if (litNodes > 0) colGreen else colSteel
         fillPaint.alpha = (corePulse * 255f).toInt().coerceIn(0, 255)
-        canvas.drawCircle(cx, cy, if (linked) coreR else coreR * 0.8f, fillPaint)
+        canvas.drawCircle(cx, cy, coreR, fillPaint)
         fillPaint.alpha = 255
     }
 
     companion object {
-        private const val SPIN_TICK_MS = 33L
-        private const val RING_PERIOD_MS = 18_000L
+        private const val NODES = 6
+
+        private const val HEX_R = 28f
+        private const val NODE_R = 4.5f
+        private const val CORE_R = 5f
+        private const val STROKE = 2.8f
     }
 }

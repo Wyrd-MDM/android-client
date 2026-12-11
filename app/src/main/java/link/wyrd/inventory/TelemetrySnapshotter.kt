@@ -1,6 +1,7 @@
 package link.wyrd.inventory
 
 import android.content.Context
+import android.os.Build
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
@@ -22,6 +23,7 @@ class TelemetrySnapshotter(private val context: Context) {
             put("dpcVersion", name)
             put("dpcVersionCode", code)
         }
+        put("osBuild", Build.VERSION.INCREMENTAL)
         BatteryReader.read(context)?.let { b ->
             put("battery", buildJsonObject {
                 b.pct?.let { put("pct", it) }
